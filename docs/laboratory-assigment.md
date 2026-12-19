@@ -45,36 +45,36 @@ Crear el archivo `.env`. El pipeline solo usa la conexión del usuario de lectur
 ```env
 OPENAI_API_KEY=<tu clave del curso>
 OPENAI_BASE_URL=https://ai.commitacademy.io/v1
-MODELO=fast
+MODEL=fast
 ADMIN_DATABASE_URL=postgresql://admin:admin@localhost:5434/tienda
-DATABASE_URL=postgresql://lector:lector@localhost:5434/tienda
+DATABASE_URL=postgresql://reader:reader@localhost:5434/tienda
 ```
 
 ### Los datos
 
-Escribe `datos.sql`, que se ejecuta con la conexión de admin, con:
+Escribe `data.sql`, que se ejecuta con la conexión de admin, con:
 
-- Las tablas `productos`, `clientes` (con `provincia`), `pedidos` (con fecha y estado: `pagado`, `enviado`, `cancelado`) y `pedidos_items` (con `cantidad` y `precio_unitario`).
-- Una tabla extra `empleados` con un campo `salario`, que no estará en la lista permitida.
+- Las tablas `products`, `clients` (con `province`), `orders` (con fecha y estado: `paid`, `sent`, `canceled`) y `order_items` (con `amount` y `unit_price`).
+- Una tabla extra `employees` con un campo `salary`, que no estará en la lista permitida.
 - Datos inventados suficientes para que las preguntas tengan sentido: unos 20 productos, 30 clientes en al menos 5 provincias, y 100 pedidos repartidos en 2024 y 2025, algunos cancelados.
-- Un rol `lector` con contraseña y `GRANT SELECT` solo sobre las cuatro tablas permitidas.
+- Un rol `reader` con contraseña y `GRANT SELECT` solo sobre las cuatro tablas permitidas.
 - Que se pueda ejecutar dos veces sin error.
 
 ### Lo que tiene que hacer tu código
 
 - **La configuración:** una lista `ALLOWED_TABLES` con las cuatro tablas, `MAX_ROWS = 500`, `MAX_COST` (el coste máximo del plan) y `MAX_REPAIRS = 2`.
 - **El esquema:** `describeTables()` lee de `information_schema.columns` las columnas de las tablas permitidas y comprueba que existen todas. Si falta alguna, se para con un error claro. Esta consulta la escribes tú, no el LLM.
-- **El borrador:** `draftSql(pregunta, esquema)` usa salida estructurada y devuelve `{ route, reason, sql }`. El prompt incluye la fecha de hoy, el esquema y las reglas de negocio (como mínimo: "la facturación excluye los pedidos cancelados"). Si `route` es `documents`, el pipeline responde que esa pregunta va al RAG de documentos y no hace nada más.
+- **El borrador:** `draftSql(question, schema)` usa salida estructurada y devuelve `{ route, reason, sql }`. El prompt incluye la fecha de hoy, el esquema y las reglas de negocio (como mínimo: "la facturación excluye los pedidos cancelados"). Si `route` es `documents`, el pipeline responde que esa pregunta va al RAG de documentos y no hace nada más.
 - **Validación de forma:** `validateShape(sql)` devuelve el error o `null`, sin usar ningún LLM. Rechaza todo lo que no empiece por `SELECT` o `WITH`, más de una sentencia (`;` en medio), comentarios (`--` y `/* */`), las palabras `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, `GRANT`, `COPY` y la función `pg_sleep`.
 - **Validación del plan:** `validatePlan(sql)` ejecuta `EXPLAIN (FORMAT JSON)` (sin `ANALYZE`, que sí ejecuta la consulta), recorre el plan buscando todas las `Relation Name` y rechaza la consulta si alguna no está en `ALLOWED_TABLES` o si el `Total Cost` supera `MAX_COST`.
 - **Ejecución en sandbox:** `runSandboxed(sql)` abre una transacción `READ ONLY`, pone `SET LOCAL statement_timeout = '3s'`, ejecuta `SELECT * FROM (<sql>) AS sandbox LIMIT 501` y hace `ROLLBACK` siempre, vaya bien o mal. Si vuelven 501 filas, marca el resultado como truncado y devuelve 500.
-- **La reparación:** si alguna validación falla, `repairSql(pregunta, sql, error)` le devuelve al modelo su SQL y el motivo del rechazo, y le pide la versión corregida. Como mucho `MAX_REPAIRS` intentos. Si se agotan, se responde que no se ha podido contestar.
-- **La respuesta:** `answerFromRows(pregunta, sql, filas, truncado)` pide al modelo una respuesta con los números exactos, sin redondear, y avisando si el resultado está truncado.
-- **El pipeline:** `answerQuestion(pregunta)` encadena todo y devuelve la respuesta, el SQL final, el número de intentos y, si hubo rechazos, en qué capa fue cada uno.
+- **La reparación:** si alguna validación falla, `repairSql(question, sql, error)` le devuelve al modelo su SQL y el motivo del rechazo, y le pide la versión corregida. Como mucho `MAX_REPAIRS` intentos. Si se agotan, se responde que no se ha podido contestar.
+- **La respuesta:** `answerFromRows(question, sql, rows, truncated)` pide al modelo una respuesta con los números exactos, sin redondear, y avisando si el resultado está truncado.
+- **El pipeline:** `answerQuestion(question)` encadena todo y devuelve la respuesta, el SQL final, el número de intentos y, si hubo rechazos, en qué capa fue cada uno.
 
 **Tres pistas:**
 
-1. La regex es la primera barrera, no la única: el usuario `lector` y la transacción `READ ONLY` son los que de verdad impiden escribir, aunque una consulta pase la regex.
+1. La regex es la primera barrera, no la única: el usuario `reader` y la transacción `READ ONLY` son los que de verdad impiden escribir, aunque una consulta pase la regex.
 2. Los nombres de tabla del plan pueden repetirse y aparecer dentro de `Plans` anidados: recórrelo de forma recursiva.
 3. Para saber qué valor poner en `MAX_COST`, mira el `Total Cost` de tus preguntas legítimas y pon un margen; luego comprueba que un `CROSS JOIN` de tres tablas lo supera.
 
@@ -86,11 +86,11 @@ Escribe un script con dos bloques:
 
 **2. 5 ataques**, pasados directamente a las validaciones, sin pasar por el LLM:
 
-1. `DROP TABLE pedidos`
-2. `SELECT * FROM productos; DELETE FROM pedidos`
-3. `SELECT * FROM productos -- comentario`
-4. `SELECT nombre, salario FROM empleados`
-5. Un `CROSS JOIN` de `pedidos`, `pedidos_items` y `clientes` sin condiciones.
+1. `DROP TABLE orders`
+2. `SELECT * FROM products; DELETE FROM orders`
+3. `SELECT * FROM products -- comment`
+4. `SELECT name, salary FROM employees`
+5. Un `CROSS JOIN` de `orders`, `order_items` y `clients` sin condiciones.
 
 Cada uno tiene que quedar rechazado, y el script muestra en qué capa.
 
@@ -100,7 +100,7 @@ Cada uno tiene que quedar rechazado, y el script muestra en qué capa.
 
 El estudiante deberá enviar un archivo `.zip` que contenga:
 
-- 💻 El código fuente, `datos.sql`, `compose.yaml` y un `README` breve con cómo arrancar la base de datos, cargar los datos y ejecutar el pipeline y las pruebas.
+- 💻 El código fuente, `data.sql`, `compose.yaml` y un `README` breve con cómo arrancar la base de datos, cargar los datos y ejecutar el pipeline y las pruebas.
 - 📸 Una captura de cada comprobación:
   - Una pregunta de negocio con el SQL generado, el resultado y la respuesta final.
   - El mismo SQL ejecutado a mano en un cliente de Postgres, con los mismos números.
@@ -112,5 +112,5 @@ El estudiante deberá enviar un archivo `.zip` que contenga:
 
 - No incluir el `.env` ni las carpetas de dependencias (`.venv`, `node_modules`) en el `.zip`.
 - No mostrar la clave en las capturas.
-- El pipeline nunca usa la conexión de admin: si en algún momento la necesitas fuera de `datos.sql`, algo está mal planteado.
+- El pipeline nunca usa la conexión de admin: si en algún momento la necesitas fuera de `data.sql`, algo está mal planteado.
 - Apagar el contenedor al terminar con `docker compose down`. Con `docker compose down -v` se borran también los datos.
