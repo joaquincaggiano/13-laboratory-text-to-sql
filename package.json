@@ -7,7 +7,12 @@
     "doc": "docs"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "db:up": "docker compose up -d --wait",
+    "db:load": "tsx src/db/seed.ts",
+    "db:down": "docker compose down",
+    "ask": "tsx src/cli.ts",
+    "test": "tsx src/tests/run.ts",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": [],
   "author": "",
